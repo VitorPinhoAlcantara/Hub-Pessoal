@@ -10,6 +10,7 @@ use iced::window::Direction;
 use iced::{Alignment, Element, Length, Padding, mouse};
 
 use crate::app::{App, Message, SettingsTab, Tab};
+use crate::inbox;
 
 const EDGE: f32 = 5.0;
 
@@ -32,8 +33,21 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(menu) = active_menu(app) {
         layers = layers.push(menu::view(&menu));
     }
+    if app.inbox_open {
+        layers = layers.push(inbox::view(app));
+    }
+    if let Some(search) = &app.search {
+        layers = layers.push(search.view());
+    }
     if let Some(request) = app.confirmations.first() {
-        layers = layers.push(confirmation(request, app.confirmations.len()));
+        let elapsed = app
+            .confirm_arrived
+            .get(&request.id)
+            .map_or(0, |at| at.elapsed().as_secs());
+        let remaining = hub_core::confirm::CONFIRM_TIMEOUT
+            .as_secs()
+            .saturating_sub(elapsed);
+        layers = layers.push(confirmation(request, app.confirmations.len(), remaining));
     }
     if !app.maximized {
         layers = layers.push(resize_edges());
@@ -82,7 +96,7 @@ fn active_menu(app: &App) -> Option<ContextMenu<Message>> {
     }
 }
 
-fn confirmation(request: &ConfirmRequest, pending: usize) -> Element<'_, Message> {
+fn confirmation(request: &ConfirmRequest, pending: usize, remaining: u64) -> Element<'_, Message> {
     let mut content = column![
         row![
             icon(Icon::Ai, ICON_SIZE, accent()),
@@ -91,7 +105,7 @@ fn confirmation(request: &ConfirmRequest, pending: usize) -> Element<'_, Message
         .spacing(units(2))
         .align_y(Alignment::Center),
         muted(request.detail.as_str()),
-        small("Sem resposta em 60 segundos o pedido é recusado."),
+        small(format!("Recusado sozinho em {remaining} s. Esc recusa agora.")),
     ]
     .spacing(units(3));
     if pending > 1 {
@@ -155,8 +169,17 @@ fn toolbar(app: &App) -> Element<'_, Message> {
         space().width(units(6)),
         menu_button("Aparência", Message::AppearanceMenu),
         menu_button("Ferramentas", Message::ToolsMenu),
-        space().width(Length::Fill),
+        search_trigger(),
         row![
+            inbox::counted(
+                toggle(
+                    Icon::Bell,
+                    "Notificações",
+                    app.inbox_open,
+                    Message::InboxToggle
+                ),
+                app.ctx.notifier.pending()
+            ),
             toggle(
                 Icon::Game,
                 "Modo jogo: liga o modo de jogo e o não perturbe do Windows e silencia o hub",
@@ -186,24 +209,42 @@ fn toolbar(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+fn search_trigger<'a>() -> Element<'a, Message> {
+    let content = row![
+        icon(Icon::Search, ICON_SIZE - 4.0, text_secondary()),
+        muted("Buscar"),
+        space().width(Length::Fill),
+        small("Ctrl+K"),
+    ]
+    .spacing(units(2))
+    .align_y(Alignment::Center);
+    container(
+        button(container(content).center_y(Length::Fill).width(Length::Fill))
+            .width(320)
+            .height(units(7))
+            .padding([0.0, units(2)])
+            .style(style::field_button)
+            .on_press(Message::SearchToggle),
+    )
+    .width(Length::Fill)
+    .center_x(Length::Fill)
+    .into()
+}
+
 fn sidebar(app: &App) -> Element<'_, Message> {
+    let unread = app
+        .ctx
+        .notifier
+        .unread_chats()
+        .map_or(0, |chats| chats.messages);
     let item = |tab: Tab| {
-        let glyph = match tab {
-            Tab::Agenda => Icon::Agenda,
-            Tab::Scripts => Icon::Scripts,
-            Tab::Shortcuts => Icon::Shortcuts,
-            Tab::Notes => Icon::Notes,
-            Tab::Peripherals => Icon::Peripherals,
-            Tab::Home => Icon::Home,
-            Tab::WhatsApp => Icon::WhatsApp,
-            Tab::Settings => Icon::Settings,
-        };
-        sidebar_button(
-            glyph,
-            tab.label(),
+        let button = sidebar_button(
+            tab.icon(),
+            tab.hint(),
             app.tab == tab,
             Message::TabSelected(tab),
-        )
+        );
+        inbox::counted(button, if tab == Tab::WhatsApp { unread } else { 0 })
     };
     let tabs = Tab::SECTIONS
         .into_iter()

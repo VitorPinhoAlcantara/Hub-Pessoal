@@ -132,6 +132,7 @@ pub enum TrayEvent {
 pub struct TrayMenuState {
     pub scripts: Vec<(String, String)>,
     pub muted_until: Option<String>,
+    pub pending: bool,
 }
 
 pub type TrayHandler = Box<dyn Fn(TrayEvent) + Send + Sync>;

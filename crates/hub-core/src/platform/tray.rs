@@ -15,6 +15,32 @@ type EventMap = Arc<Mutex<HashMap<MenuId, TrayEvent>>>;
 pub struct TrayController {
     tray: TrayIcon,
     events: EventMap,
+    image: TrayImage,
+    pending: bool,
+    menu: TrayMenuState,
+}
+
+const BADGE_COLOR: [u8; 4] = [229, 72, 77, 255];
+
+fn badged(image: &TrayImage) -> TrayImage {
+    let mut out = image.clone();
+    let radius = image.width.min(image.height) as f32 * 0.28;
+    let center_x = image.width as f32 - radius;
+    let center_y = image.height as f32 - radius;
+    for (index, pixel) in out.rgba.chunks_exact_mut(4).enumerate() {
+        let index = index as u32;
+        let x = (index % image.width.max(1)) as f32 + 0.5;
+        let y = (index / image.width.max(1)) as f32 + 0.5;
+        if (x - center_x).hypot(y - center_y) <= radius {
+            pixel.copy_from_slice(&BADGE_COLOR);
+        }
+    }
+    out
+}
+
+fn tray_icon_from(image: &TrayImage) -> Result<Icon, PlatformError> {
+    Icon::from_rgba(image.rgba.clone(), image.width, image.height)
+        .map_err(|e| launch_error(e.to_string()))
 }
 
 pub fn queue(state: TrayMenuState) {
@@ -98,10 +124,29 @@ impl TrayController {
         let Some(state) = take_pending() else {
             return;
         };
+        if state.pending != self.pending {
+            let image = if state.pending {
+                badged(&self.image)
+            } else {
+                self.image.clone()
+            };
+            match tray_icon_from(&image).and_then(|icon| {
+                self.tray
+                    .set_icon(Some(icon))
+                    .map_err(|e| launch_error(e.to_string()))
+            }) {
+                Ok(()) => self.pending = state.pending,
+                Err(error) => tracing::warn!(%error, "falha ao atualizar o ícone da bandeja"),
+            }
+        }
+        if state.scripts == self.menu.scripts && state.muted_until == self.menu.muted_until {
+            return;
+        }
         match build_menu(&state) {
             Ok((menu, events)) => {
                 *self.events.lock().unwrap_or_else(|e| e.into_inner()) = events;
                 self.tray.set_menu(Some(Box::new(menu)));
+                self.menu = state;
             }
             Err(error) => tracing::warn!(%error, "falha ao atualizar o menu da bandeja"),
         }
@@ -113,8 +158,7 @@ pub fn build(
     tooltip: &str,
     handler: TrayHandler,
 ) -> Result<TrayController, PlatformError> {
-    let icon = Icon::from_rgba(image.rgba, image.width, image.height)
-        .map_err(|e| launch_error(e.to_string()))?;
+    let icon = tray_icon_from(&image)?;
     let (menu, events) = build_menu(&TrayMenuState::default())?;
     let events: EventMap = Arc::new(Mutex::new(events));
     let handler = Arc::new(handler);
@@ -147,5 +191,11 @@ pub fn build(
         .with_menu_on_left_click(false)
         .build()
         .map_err(|e| launch_error(e.to_string()))?;
-    Ok(TrayController { tray, events })
+    Ok(TrayController {
+        tray,
+        events,
+        image,
+        pending: false,
+        menu: TrayMenuState::default(),
+    })
 }

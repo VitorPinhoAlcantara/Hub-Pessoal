@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use hub_core::HubContext;
 use hub_core::agenda::Reminder;
@@ -9,6 +10,7 @@ use hub_core::platform::{self, MediaCommand, TrayEvent, TrayImage, TrayMenuState
 use hub_core::player::PlayerCommand;
 use hub_core::scheduler;
 use hub_core::scripts::Origin;
+use hub_core::shortcuts;
 use hub_core::scripts::runner::{self, RunEvent};
 use hub_core::watcher::{self, ConfigWatcher};
 use hub_ui_kit::{ContextMenu, Icon, MenuItem, Section, style};
@@ -34,6 +36,7 @@ use panel_player::Player;
 
 use crate::appearance::{self, Personalization};
 use crate::maintenance::{self, Maintenance};
+use crate::search::{self, QuickSearch};
 use crate::{Options, app_icon, shell, streams};
 
 const SMOKE_STEP: Duration = Duration::from_millis(1000);
@@ -74,16 +77,29 @@ impl Tab {
         Tab::Scripts,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub fn icon(self) -> Icon {
         match self {
-            Tab::Agenda => "Agenda",
-            Tab::Scripts => "Scripts",
-            Tab::Home => "Início",
-            Tab::Shortcuts => "Atalhos",
-            Tab::Notes => "Anotações",
-            Tab::Peripherals => "Periféricos",
-            Tab::WhatsApp => "WhatsApp",
-            Tab::Settings => "Configurações",
+            Tab::Agenda => Icon::Agenda,
+            Tab::Scripts => Icon::Scripts,
+            Tab::Shortcuts => Icon::Shortcuts,
+            Tab::Notes => Icon::Notes,
+            Tab::Peripherals => Icon::Peripherals,
+            Tab::Home => Icon::Home,
+            Tab::WhatsApp => Icon::WhatsApp,
+            Tab::Settings => Icon::Settings,
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Tab::Home => "Início   Ctrl+1",
+            Tab::Agenda => "Agenda   Ctrl+2",
+            Tab::Shortcuts => "Atalhos   Ctrl+3",
+            Tab::WhatsApp => "WhatsApp   Ctrl+4",
+            Tab::Notes => "Anotações   Ctrl+5",
+            Tab::Peripherals => "Periféricos   Ctrl+6",
+            Tab::Scripts => "Scripts   Ctrl+7",
+            Tab::Settings => "Configurações   Ctrl+,",
         }
     }
 }
@@ -106,6 +122,8 @@ pub enum Message {
     Chat(panel_ia::Message),
     Player(panel_player::Message),
     ConfirmAnswered(u64, bool),
+    ConfirmEscape,
+    ConfirmTick,
     Zoom(i32),
     ZoomReset,
     AppearanceMenu,
@@ -153,6 +171,22 @@ pub enum Message {
     OpenPersonalization,
     SmokeStep(usize),
     ReleaseIdle,
+    InboxToggle,
+    InboxClose,
+    InboxRun(u64, String),
+    InboxRead(u64),
+    InboxRemove(u64),
+    InboxReadAll,
+    InboxClear,
+    InboxOpenChats,
+    InboxDismissChats,
+    SearchToggle,
+    SearchClose,
+    SearchInput(String),
+    SearchScope(Option<search::Kind>),
+    SearchMove(isize),
+    SearchSubmit,
+    SearchPick(usize),
 }
 
 pub struct App {
@@ -175,6 +209,7 @@ pub struct App {
     pub chat: Option<Chat>,
     pub player: Option<Player>,
     pub confirmations: Vec<ConfirmRequest>,
+    pub confirm_arrived: HashMap<u64, Instant>,
     pub mcp: Result<McpServer, String>,
     pub missed: Vec<Reminder>,
     pub next_wake: NaiveDateTime,
@@ -198,6 +233,9 @@ pub struct App {
     pub raw_window: Option<u64>,
     pub whatsapp_hidden_at: Option<NaiveDateTime>,
     pub whatsapp_stale: bool,
+    pub search: Option<QuickSearch>,
+    pub inbox_open: bool,
+    pub search_recent: Vec<search::Item>,
 }
 
 pub fn run(ctx: HubContext, options: Options) -> iced::Result {
@@ -306,6 +344,7 @@ impl App {
             chat: None,
             player: None,
             confirmations: Vec::new(),
+            confirm_arrived: HashMap::new(),
             mcp,
             missed,
             next_wake,
@@ -329,6 +368,9 @@ impl App {
             raw_window: None,
             whatsapp_hidden_at: None,
             whatsapp_stale: false,
+            search: None,
+            inbox_open: false,
+            search_recent: Vec::new(),
         };
         if app.tray_available {
             app.refresh_tray();
@@ -402,6 +444,7 @@ impl App {
         self.home = None;
         self.whatsapp = None;
         self.whatsapp_hidden_at = None;
+        self.search = None;
         if let Some(chat) = &mut self.chat {
             chat.on_hide();
         }
@@ -438,7 +481,7 @@ impl App {
                     self.ctx.whatsapp.start(&self.ctx);
                 }
                 self.whatsapp = Some(WhatsApp::new(self.ctx.clone()));
-                self.whatsapp_stale = false;
+                self.whatsapp_stale = true;
             }
             _ => {}
         }
@@ -500,8 +543,18 @@ impl App {
         self.ensure_section(tab);
     }
 
+    fn read_open_chat(&self) {
+        if self.tab != Tab::WhatsApp || self.window.is_none() {
+            return;
+        }
+        if let Some(chat) = self.whatsapp.as_ref().and_then(WhatsApp::selected) {
+            self.ctx.mark_chat_read(&chat.jid);
+        }
+    }
+
     fn show_whatsapp(&mut self) -> Task<Message> {
         self.whatsapp_hidden_at = None;
+        self.read_open_chat();
         if !std::mem::take(&mut self.whatsapp_stale) {
             return Task::none();
         }
@@ -637,9 +690,15 @@ impl App {
                 self.ensure_section(self.tab);
                 self.sync_player_visibility();
                 if !self.options.smoke_test {
+                    let whatsapp = if self.tab == Tab::WhatsApp {
+                        self.show_whatsapp()
+                    } else {
+                        Task::none()
+                    };
                     return Task::batch([
                         window::raw_id::<Message>(id).map(Message::WindowRaw),
                         wallpaper_task(&self.ctx, self.wallpaper.clone()),
+                        whatsapp,
                     ]);
                 }
                 if self.options.smoke_test {
@@ -906,7 +965,17 @@ impl App {
             Message::ConfirmAnswered(id, approved) => {
                 self.ctx.confirmations.answer(id, approved);
                 self.confirmations.retain(|c| c.id != id);
+                self.confirm_arrived.remove(&id);
             }
+            Message::ConfirmEscape => {
+                if let Some(id) = self.confirmations.first().map(|c| c.id) {
+                    return self.update(Message::ConfirmAnswered(id, false));
+                }
+                if self.search.take().is_none() {
+                    self.inbox_open = false;
+                }
+            }
+            Message::ConfirmTick => {}
             Message::TogglePlayer => {
                 self.player_open = !self.player_open;
                 let task = self.ensure_player();
@@ -1081,6 +1150,68 @@ impl App {
                 self.settings_tab = SettingsTab::Personalization;
             }
             Message::SmokeStep(step) => return self.smoke_step(step),
+            Message::InboxToggle => {
+                self.inbox_open = !self.inbox_open;
+                self.toolbar_menu = None;
+                self.search = None;
+            }
+            Message::InboxClose => self.inbox_open = false,
+            Message::InboxRun(id, action) => self.ctx.run_notification(id, &action),
+            Message::InboxRead(id) => {
+                self.ctx.notifier.mark_read(id);
+                self.refresh_tray();
+            }
+            Message::InboxRemove(id) => {
+                self.ctx.notifier.remove(id);
+                self.refresh_tray();
+            }
+            Message::InboxReadAll => {
+                self.ctx.notifier.mark_all_read();
+                self.refresh_tray();
+            }
+            Message::InboxClear => {
+                self.ctx.notifier.remove_all();
+                self.refresh_tray();
+            }
+            Message::InboxOpenChats => {
+                self.inbox_open = false;
+                return self.update(Message::TabSelected(Tab::WhatsApp));
+            }
+            Message::InboxDismissChats => {
+                self.ctx.notifier.clear_all_unread();
+                self.refresh_tray();
+            }
+            Message::SearchToggle => {
+                if self.search.take().is_none() {
+                    self.inbox_open = false;
+                    self.toolbar_menu = None;
+                    self.search = Some(QuickSearch::new(self));
+                    return search::focus();
+                }
+            }
+            Message::SearchClose => self.search = None,
+            Message::SearchInput(query) => {
+                if let Some(search) = &mut self.search {
+                    search.set_query(query);
+                }
+            }
+            Message::SearchScope(scope) => {
+                if let Some(search) = &mut self.search {
+                    search.set_scope(scope);
+                    return search::focus();
+                }
+            }
+            Message::SearchMove(delta) => {
+                if let Some(search) = &mut self.search {
+                    return search.step(delta);
+                }
+            }
+            Message::SearchSubmit => {
+                if let Some(index) = self.search.as_ref().map(QuickSearch::selected) {
+                    return self.open_search_item(index);
+                }
+            }
+            Message::SearchPick(index) => return self.open_search_item(index),
         }
         Task::none()
     }
@@ -1120,10 +1251,14 @@ impl App {
                 }
             }
             HubEvent::ConfirmationRequested(request) => {
+                self.confirm_arrived.insert(request.id, Instant::now());
                 self.confirmations.push(request);
                 return self.open_window();
             }
-            HubEvent::ConfirmationClosed(id) => self.confirmations.retain(|c| c.id != id),
+            HubEvent::ConfirmationClosed(id) => {
+                self.confirmations.retain(|c| c.id != id);
+                self.confirm_arrived.remove(&id);
+            }
             HubEvent::PlayRequested(url) => {
                 self.player_open = true;
                 let boot = self.ensure_player();
@@ -1150,7 +1285,10 @@ impl App {
             }
             HubEvent::MuteRequested(hours) => self.ctx.mute_notifications(hours),
             HubEvent::UnmuteRequested => self.ctx.unmute_notifications(),
-            HubEvent::NotificationsChanged => self.refresh_tray(),
+            HubEvent::NotificationsChanged => {
+                self.read_open_chat();
+                self.refresh_tray();
+            }
             HubEvent::RunScriptRequested(id) => match self.ctx.script(&id) {
                 Ok(script) => {
                     let (events, _cancel) = runner::run(self.ctx.clone(), script, Origin::Manual);
@@ -1163,14 +1301,8 @@ impl App {
             HubEvent::ShowWindow => return self.open_window(),
             HubEvent::QuitRequested => return self.quit(),
             HubEvent::WhatsAppOpen(jid) => {
-                self.hide_section(self.tab);
-                self.tab = Tab::WhatsApp;
-                self.ensure_section(Tab::WhatsApp);
-                if let Some(whatsapp) = &mut self.whatsapp {
-                    let open = whatsapp.open_conversation(jid).map(Message::WhatsApp);
-                    return Task::batch([open, self.open_window()]);
-                }
-                return self.open_window();
+                let open = self.open_whatsapp(jid);
+                return Task::batch([open, self.open_window()]);
             }
             HubEvent::ConfigChanged => {
                 appearance::apply(&self.ctx.config().appearance);
@@ -1181,6 +1313,50 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn open_whatsapp(&mut self, jid: String) -> Task<Message> {
+        self.select_tab(Tab::WhatsApp);
+        let refresh = self.show_whatsapp();
+        let open = match &mut self.whatsapp {
+            Some(whatsapp) => whatsapp.open_conversation(jid).map(Message::WhatsApp),
+            None => Task::none(),
+        };
+        Task::batch([refresh, open])
+    }
+
+    fn open_search_item(&mut self, index: usize) -> Task<Message> {
+        let Some(item) = self
+            .search
+            .take()
+            .and_then(|search| search.item(index).cloned())
+        else {
+            return Task::none();
+        };
+        search::remember(&mut self.search_recent, item.clone());
+        match item.target {
+            search::Target::Messages(messages) => {
+                let tasks: Vec<Task<Message>> = messages
+                    .into_iter()
+                    .map(|message| self.update(message))
+                    .collect();
+                Task::batch(tasks)
+            }
+            search::Target::Shortcut(shortcut) => {
+                match shortcuts::open(self.ctx.platform.as_ref(), &shortcut) {
+                    Ok(()) => {
+                        let key = shortcuts::usage_key(&shortcut, self.ctx.platform.os());
+                        let now = self.ctx.clock.now();
+                        if let Err(error) = shortcuts::record_use(self.ctx.db().conn(), &key, now) {
+                            tracing::warn!(%error, "falha ao registrar o uso do atalho");
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "falha ao abrir o atalho"),
+                }
+                Task::none()
+            }
+            search::Target::Chat(jid) => self.open_whatsapp(jid),
+        }
     }
 
     fn apply_window_blur(&self) {
@@ -1220,6 +1396,7 @@ impl App {
         self.ctx.platform.update_tray(TrayMenuState {
             scripts,
             muted_until,
+            pending: self.ctx.notifier.pending() > 0,
         });
     }
 
@@ -1281,6 +1458,14 @@ impl App {
                 );
             }
             subscriptions.push(event::listen_with(shortcut_keys));
+            if self.search.is_some() {
+                subscriptions.push(event::listen_with(search_keys));
+            }
+            if !self.confirmations.is_empty() {
+                subscriptions.push(
+                    iced::time::every(Duration::from_secs(1)).map(|_| Message::ConfirmTick),
+                );
+            }
             if self.resizing_chat {
                 subscriptions.push(event::listen_with(resize_events));
             }
@@ -1344,6 +1529,9 @@ fn shortcut_keys(event: Event, _status: event::Status, _window: window::Id) -> O
     else {
         return None;
     };
+    if matches!(key.as_ref(), keyboard::Key::Named(keyboard::key::Named::Escape)) {
+        return Some(Message::ConfirmEscape);
+    }
     if !modifiers.contains(Modifiers::CTRL) {
         return None;
     }
@@ -1356,6 +1544,25 @@ fn shortcut_keys(event: Event, _status: event::Status, _window: window::Id) -> O
         keyboard::Key::Character("+" | "=") => Some(Message::Zoom(1)),
         keyboard::Key::Character("-" | "_") => Some(Message::Zoom(-1)),
         keyboard::Key::Character("0") => Some(Message::ZoomReset),
+        keyboard::Key::Character("k" | "K") => Some(Message::SearchToggle),
+        keyboard::Key::Character(",") => Some(Message::TabSelected(Tab::Settings)),
+        keyboard::Key::Character(digit) => digit
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| Tab::SECTIONS.get(i).copied())
+            .map(Message::TabSelected),
+        _ => None,
+    }
+}
+
+fn search_keys(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(Message::SearchMove(-1)),
+        keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(Message::SearchMove(1)),
         _ => None,
     }
 }

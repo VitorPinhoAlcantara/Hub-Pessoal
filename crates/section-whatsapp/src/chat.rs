@@ -43,6 +43,7 @@ impl WhatsApp {
         }
         self.discard_recording();
         self.ctx.whatsapp.set_focus(&jid);
+        self.ctx.mark_chat_read(&jid);
         self.selected = Some(jid);
         self.alias = None;
         self.search = None;

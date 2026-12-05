@@ -94,6 +94,14 @@ pub fn ghost(_theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+pub fn field_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let background = match status {
+        button::Status::Hovered | button::Status::Pressed => bg_hover(),
+        _ => bg_elevated(),
+    };
+    flat(Some(background), text_secondary())
+}
+
 pub fn sidebar(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         if active {

@@ -256,6 +256,12 @@ fn info_card<'a>(message: &'a ChatMessage) -> Element<'a, Message> {
     if !message.text.trim().is_empty() {
         details = details.push(small(message.text.as_str()));
     }
+    if message.kind == MessageKind::Contact {
+        details = details.push(ghost_button(
+            "Conversar",
+            Some(Message::ContactChat(message.id.clone())),
+        ));
+    }
     row![icon(glyph, ICON_SIZE + 4.0, accent()), details]
         .spacing(units(3))
         .align_y(Alignment::Center)
@@ -420,7 +426,10 @@ pub fn bubble<'a>(
     } else {
         base.style(style::elevated).into()
     };
-    let bubble = mouse_area(bubble).on_right_press(Message::MessageMenu(message.id.clone()));
+    let mut bubble = mouse_area(bubble).on_right_press(Message::MessageMenu(message.id.clone()));
+    if !message.deleted {
+        bubble = bubble.on_double_click(Message::ReplyTo(message.id.clone()));
+    }
     if message.mine {
         row![space().width(Length::Fill), bubble].into()
     } else {

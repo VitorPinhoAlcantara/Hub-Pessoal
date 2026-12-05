@@ -1,6 +1,10 @@
 use std::sync::LazyLock;
 
-use hub_ui_kit::iced::widget::{Column, button, column, container, image, row, space, text};
+use hub_ui_kit::iced::keyboard::{Key, key};
+use hub_ui_kit::iced::widget::text_editor::{self, Binding, KeyPress};
+use hub_ui_kit::iced::widget::{
+    Column, button, column, container, image, row, space, text, text_editor as editor,
+};
 use hub_ui_kit::iced::{Alignment, Color, Element, Length};
 use hub_ui_kit::tokens::*;
 use hub_ui_kit::widgets::*;
@@ -8,7 +12,7 @@ use hub_ui_kit::{Icon, style};
 
 use super::dialogs::{PICKER_WIDTH, emoji_picker};
 use crate::model::*;
-use crate::{DRAFT_INPUT, Message, WhatsApp};
+use crate::{Connection, DRAFT_INPUT, Message, WhatsApp};
 
 static EMPTY_DRAFT: LazyLock<Draft> = LazyLock::new(Draft::default);
 
@@ -144,9 +148,29 @@ fn suggestions(section: &WhatsApp) -> Option<Element<'_, Message>> {
     )
 }
 
+fn composer_binding(press: KeyPress) -> Option<Binding<Message>> {
+    if matches!(press.status, text_editor::Status::Focused { .. })
+        && matches!(press.key, Key::Named(key::Named::Enter))
+        && !press.modifiers.shift()
+    {
+        return Some(Binding::Custom(Message::Send));
+    }
+    Binding::from_key_press(press)
+}
+
 pub fn composer(section: &WhatsApp) -> Element<'_, Message> {
     if !section.is_connected() {
-        return small("Conecte o WhatsApp para responder.").into();
+        let mut offline = row![small("Conecte o WhatsApp para responder.")]
+            .spacing(units(3))
+            .align_y(Alignment::Center);
+        if let Connection::Offline(_) = section.connection() {
+            offline = offline.push(icon_label_button(
+                Icon::Refresh,
+                "Conectar",
+                Some(Message::Retry),
+            ));
+        }
+        return offline.into();
     }
     let mut stack = Column::new().spacing(units(1));
     let draft = section.current_draft().unwrap_or(&EMPTY_DRAFT);
@@ -165,7 +189,7 @@ pub fn composer(section: &WhatsApp) -> Element<'_, Message> {
         );
     }
     if let Some(recording) = recording_row(section) {
-        return stack.push(recording).into();
+        return column![stack, recording].spacing(units(1)).into();
     }
     let sending = section.sending();
     let placeholder = if draft.image.is_some() {
@@ -190,8 +214,8 @@ pub fn composer(section: &WhatsApp) -> Element<'_, Message> {
             .into()
     };
     let attach_enabled = !sending && draft.edit.is_none();
-    stack
-        .push(
+    column![
+            stack,
             row![
                 button(icon(Icon::File, ICON_SIZE - 2.0, text_secondary()))
                     .padding(units(2))
@@ -209,13 +233,20 @@ pub fn composer(section: &WhatsApp) -> Element<'_, Message> {
                 .padding(units(2))
                 .style(style::ghost)
                 .on_press(Message::EmojiToggle),
-                text_field(placeholder, &draft.text, Message::DraftChanged)
+                editor(&section.editor)
                     .id(DRAFT_INPUT)
-                    .on_submit(Message::Send),
+                    .placeholder(placeholder)
+                    .on_action(Message::DraftEdited)
+                    .key_binding(composer_binding)
+                    .padding([units(2), units(3)])
+                    .size(FONT_SIZE)
+                    .max_height(units(40))
+                    .style(style::editor),
                 action,
             ]
             .spacing(units(2))
-            .align_y(Alignment::Center),
-        )
-        .into()
+            .align_y(Alignment::End),
+    ]
+    .spacing(units(1))
+    .into()
 }

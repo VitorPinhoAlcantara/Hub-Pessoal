@@ -4,6 +4,7 @@ mod composer;
 mod emoji;
 mod media;
 mod model;
+mod new_chat;
 mod photos;
 mod stickers;
 mod view;
@@ -23,6 +24,7 @@ use hub_core::whatsapp::{
 };
 use hub_ui_kit::iced::keyboard::{self, key};
 use hub_ui_kit::iced::widget::image::Handle;
+use hub_ui_kit::iced::widget::text_editor::{self, Motion};
 use hub_ui_kit::iced::widget::qr_code;
 use hub_ui_kit::iced::{Element, Event, Point, Subscription, Task, event, mouse};
 use hub_ui_kit::{ContextMenu, Section};
@@ -62,8 +64,8 @@ pub fn apply_mentions(
             jids.push(jid.clone());
         }
     }
-    let lower = text.to_lowercase();
-    if lower.contains(&format!("@{EVERYONE}")) || lower.contains("@all") {
+    if !everyone.is_empty() && whatsapp::mentions_everyone(&out) {
+        out = out.replace(&format!("@{EVERYONE}"), "@all");
         jids.extend(everyone.iter().cloned());
     }
     jids.sort();
@@ -86,6 +88,13 @@ pub enum Message {
     GlobalHits(u64, Result<Vec<ChatMessage>, String>),
     Selected(String),
     DraftChanged(String),
+    NewChatOpen,
+    NewChatChanged(String),
+    NewChatSubmit,
+    NewChatPicked(String, String),
+    NewChatFound(String, Result<String, String>),
+    ContactChat(String),
+    DraftEdited(text_editor::Action),
     Send,
     Sent(Outgoing, Vec<Result<WireMessage, String>>),
     AliasEdit,
@@ -298,6 +307,7 @@ pub struct WhatsApp {
     favorites: HashSet<String>,
     sticker_previews: HashMap<String, Option<Handle>>,
     sticker_failed: HashSet<String>,
+    editor: text_editor::Content,
 }
 
 impl WhatsApp {
@@ -364,6 +374,7 @@ impl WhatsApp {
             favorites: HashSet::new(),
             sticker_previews: HashMap::new(),
             sticker_failed: HashSet::new(),
+            editor: text_editor::Content::new(),
         };
         section.sync_status();
         section.reload_list();
@@ -372,7 +383,18 @@ impl WhatsApp {
     }
 
     pub fn open_conversation(&mut self, jid: String) -> Task<Message> {
-        self.select(jid)
+        let task = self.select(jid);
+        self.sync_editor();
+        task
+    }
+
+    fn sync_editor(&mut self) {
+        if self.editor.text() == self.draft() {
+            return;
+        }
+        self.editor = text_editor::Content::with_text(self.draft());
+        self.editor
+            .perform(text_editor::Action::Move(Motion::DocumentEnd));
     }
 
     fn sync_status(&mut self) {
@@ -424,6 +446,7 @@ impl WhatsApp {
             .iter()
             .filter(|c| {
                 searching
+                    || self.selected.as_deref() == Some(c.jid.as_str())
                     || (c.archived == self.show_archived
                         && (c.last_at.is_some() || c.alias.is_some()))
             })
@@ -617,14 +640,8 @@ fn listen(
     }
 }
 
-impl Section for WhatsApp {
-    type Message = Message;
-
-    fn title(&self) -> &str {
-        "WhatsApp"
-    }
-
-    fn update(&mut self, message: Message) -> Task<Message> {
+impl WhatsApp {
+    fn apply(&mut self, message: Message) -> Task<Message> {
         if !is_passive(&message) {
             self.menu = None;
         }
@@ -730,6 +747,36 @@ impl Section for WhatsApp {
             }
             Message::Selected(jid) => self.select(jid),
             Message::DraftChanged(text) => self.draft_changed(text),
+            Message::NewChatOpen => {
+                self.dialog = Some(Dialog::NewChat(NewChatState::default()));
+                Task::none()
+            }
+            Message::NewChatChanged(number) => {
+                if let Some(Dialog::NewChat(state)) = &mut self.dialog {
+                    state.number = number;
+                    state.error = None;
+                }
+                Task::none()
+            }
+            Message::NewChatSubmit => match &self.dialog {
+                Some(Dialog::NewChat(state)) => {
+                    let number = state.number.clone();
+                    self.find_chat(String::new(), number)
+                }
+                _ => Task::none(),
+            },
+            Message::NewChatPicked(name, number) => self.find_chat(name, number),
+            Message::NewChatFound(name, result) => self.chat_found(name, result),
+            Message::ContactChat(id) => self.contact_chat(&id),
+            Message::DraftEdited(action) => {
+                let edited = action.is_edit();
+                self.editor.perform(action);
+                if edited {
+                    self.draft_changed(self.editor.text())
+                } else {
+                    Task::none()
+                }
+            }
             Message::ParticipantsLoaded(jid, result) => {
                 match result {
                     Ok(mut list) => {
@@ -959,6 +1006,20 @@ impl Section for WhatsApp {
             }
             Message::Escape => self.escape(),
         }
+    }
+}
+
+impl Section for WhatsApp {
+    type Message = Message;
+
+    fn title(&self) -> &str {
+        "WhatsApp"
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.apply(message);
+        self.sync_editor();
+        task
     }
 
     fn view(&self) -> Element<'_, Message> {

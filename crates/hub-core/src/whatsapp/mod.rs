@@ -6,6 +6,8 @@ pub mod service;
 
 pub use service::{Status, WhatsAppLink};
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use rusqlite::types::ToSql;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -760,6 +762,29 @@ pub fn oldest_message(
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )
     .optional()
+}
+
+pub fn mentions_everyone(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.trim_end_matches(|c: char| !c.is_alphanumeric());
+        word.eq_ignore_ascii_case("@all") || word.eq_ignore_ascii_case("@todos")
+    })
+}
+
+pub fn profile_names(conn: &Connection, chat: &str) -> rusqlite::Result<HashMap<String, String>> {
+    let mut stmt = conn.prepare(
+        "SELECT de, autor_bruto, nome_de, MAX(em) FROM wa_mensagens
+         WHERE jid = ?1 AND minha = 0 AND nome_de <> '' GROUP BY de, autor_bruto ORDER BY MAX(em)",
+    )?;
+    let mut rows = stmt.query([chat])?;
+    let mut names = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(2)?;
+        for jid in [row.get::<_, String>(0)?, row.get::<_, String>(1)?] {
+            names.insert(jid, name.clone());
+        }
+    }
+    Ok(names)
 }
 
 pub fn display_name(conn: &Connection, jid: &str) -> Option<String> {

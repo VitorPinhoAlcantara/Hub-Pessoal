@@ -411,6 +411,7 @@ enum Pending {
     Reaction(WireReaction),
     Contact(WireConversation),
     Archived(String, bool),
+    DeletedForMe(String, String),
     Favorite(String, bool, Vec<u8>),
 }
 
@@ -464,6 +465,9 @@ impl Processor {
             }
             BridgeEvent::Archived(jid, archived) => {
                 self.pending.push_back(Pending::Archived(jid, archived));
+            }
+            BridgeEvent::DeletedForMe(jid, id) => {
+                self.pending.push_back(Pending::DeletedForMe(jid, id));
             }
             BridgeEvent::FavoriteSticker(hash, favorite, action) => {
                 self.pending
@@ -574,6 +578,10 @@ impl Processor {
         let now = self.ctx.clock.now();
         let mut by_chat: BTreeMap<String, Vec<&super::Message>> = BTreeMap::new();
         for (wire, message) in stored {
+            if wire.minha && !wire.historico && self.ctx.notifier.clear_unread(&message.jid) {
+                by_chat.remove(&message.jid);
+                self.ctx.events.publish(HubEvent::NotificationsChanged);
+            }
             if wire.minha || wire.historico || message.at < now - NOTIFY_WINDOW {
                 continue;
             }
@@ -589,6 +597,8 @@ impl Processor {
             if !should_notify(&jid, conversation.as_ref()) {
                 continue;
             }
+            self.ctx.notifier.add_unread(&jid, list.len(), now);
+            self.ctx.events.publish(HubEvent::NotificationsChanged);
             let Some(last) = list.last() else {
                 continue;
             };
@@ -616,7 +626,7 @@ impl Processor {
             };
             let bus = self.ctx.events.clone();
             let open_jid = jid.clone();
-            self.ctx.notify(
+            self.ctx.toast(
                 notification,
                 Some(Box::new(move |action| {
                     if action.is_some() {
@@ -651,6 +661,9 @@ fn apply(
         Pending::Reaction(reaction) => super::apply_reaction(conn, &reaction)?,
         Pending::Contact(contact) => super::upsert_conversation(conn, &contact)?,
         Pending::Archived(jid, archived) => super::set_archived(conn, &jid, archived)?,
+        Pending::DeletedForMe(jid, id) => {
+            super::delete_local(conn, &jid, &id)?;
+        }
         Pending::Favorite(hash, favorite, action) => super::set_favorite_sticker(
             conn,
             &hash,

@@ -5,7 +5,7 @@ use chrono::{NaiveDateTime, TimeDelta};
 use crate::clock::Clock;
 use crate::confirm::ConfirmationBroker;
 use crate::events::{EventBus, HubEvent};
-use crate::notifications::Notifier;
+use crate::notifications::{Notifier, SharedHandler, take_handler};
 use crate::paths::HubPaths;
 use crate::platform::{ActionHandler, Notification, Platform};
 use crate::scripts::{Script, ScriptStore};
@@ -83,12 +83,57 @@ impl HubContext {
     }
 
     pub fn notify(&self, notification: Notification, on_action: Option<ActionHandler>) {
+        let handler: Option<SharedHandler> =
+            on_action.map(|action| Arc::new(Mutex::new(Some(action))));
+        let id = self.notifier.push(
+            notification.title.clone(),
+            notification.body.clone(),
+            handler
+                .as_ref()
+                .map_or_else(Vec::new, |_| notification.actions.clone()),
+            self.clock.now(),
+            handler.clone(),
+        );
+        self.events.publish(HubEvent::NotificationsChanged);
+        let toast_action = handler.map(|handler| {
+            let notifier = self.notifier.clone();
+            let events = self.events.clone();
+            let on_toast: ActionHandler = Box::new(move |action| {
+                if action.is_none() {
+                    return;
+                }
+                if let Some(run) = take_handler(&handler) {
+                    notifier.resolve(id);
+                    run(action);
+                    events.publish(HubEvent::NotificationsChanged);
+                }
+            });
+            on_toast
+        });
+        self.toast(notification, toast_action);
+    }
+
+    pub fn toast(&self, notification: Notification, on_action: Option<ActionHandler>) {
         if self.notifier.muted_until(self.clock.now()).is_some() {
             tracing::info!(titulo = %notification.title, "notificação silenciada");
             return;
         }
         if let Err(error) = self.platform.notify(notification, on_action) {
             tracing::warn!(%error, "falha ao mostrar a notificação");
+        }
+    }
+
+    pub fn run_notification(&self, id: u64, action: &str) {
+        let handler = self.notifier.resolve(id);
+        if let Some(run) = handler.as_ref().and_then(take_handler) {
+            run(Some(action.to_string()));
+        }
+        self.events.publish(HubEvent::NotificationsChanged);
+    }
+
+    pub fn mark_chat_read(&self, chat: &str) {
+        if self.notifier.clear_unread(chat) {
+            self.events.publish(HubEvent::NotificationsChanged);
         }
     }
 

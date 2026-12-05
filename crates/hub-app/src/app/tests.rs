@@ -234,3 +234,10 @@ fn whatsapp_tab_is_kept_for_a_while_after_hide() {
     assert!(app.whatsapp.is_none());
     assert!(app.ctx.whatsapp.get().is_none());
 }
+
+#[test]
+fn tab_hints_match_ctrl_digit_order() {
+    for (index, tab) in Tab::SECTIONS.into_iter().enumerate() {
+        assert!(tab.hint().ends_with(&format!("Ctrl+{}", index + 1)));
+    }
+}

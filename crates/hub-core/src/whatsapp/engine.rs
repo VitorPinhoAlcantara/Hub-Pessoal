@@ -68,6 +68,7 @@ pub enum BridgeEvent {
     Contact(WireConversation),
     Disconnected(String),
     Archived(String, bool),
+    DeletedForMe(String, String),
     FavoriteSticker(String, bool, Vec<u8>),
     Error(String),
     Exited(String),
@@ -75,7 +76,33 @@ pub enum BridgeEvent {
 
 type Out = mpsc::UnboundedSender<BridgeEvent>;
 
+const SKEW_SAMPLES: usize = 20;
+const MAX_SKEW_SECONDS: u64 = 600;
+
+#[derive(Default)]
+pub(crate) struct ClockSkew {
+    samples: std::collections::VecDeque<i64>,
+}
+
+impl ClockSkew {
+    pub(crate) fn observe(&mut self, local: i64, server: i64) {
+        let sample = local.saturating_sub(server);
+        if sample.unsigned_abs() > MAX_SKEW_SECONDS {
+            return;
+        }
+        if self.samples.len() == SKEW_SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+    }
+
+    pub(crate) fn offset(&self) -> i64 {
+        self.samples.iter().copied().min().unwrap_or(0)
+    }
+}
+
 struct Shared {
+    skew: Mutex<ClockSkew>,
     client: RwLock<Option<Arc<Client>>>,
     data_dir: PathBuf,
     main_db: PathBuf,
@@ -144,6 +171,7 @@ pub fn spawn_with(
         data_dir,
         main_db,
         names: Mutex::new(HashMap::new()),
+        skew: Mutex::default(),
         stop: stop_tx,
         done: done_rx,
     });
@@ -165,6 +193,7 @@ pub(crate) fn detached(data_dir: PathBuf, main_db: PathBuf) -> BridgeHandle {
             data_dir,
             main_db,
             names: Mutex::new(HashMap::new()),
+            skew: Mutex::default(),
             stop: stop_tx,
             done: done_rx,
         }),
@@ -219,10 +248,6 @@ fn decode_stored(stored: &StoredRaw) -> Result<wa::Message, String> {
     Err("A mensagem não tem conteúdo guardado para esta operação".to_string())
 }
 
-fn now_unix() -> i64 {
-    Utc::now().timestamp()
-}
-
 impl BridgeHandle {
     pub fn is_connected(&self) -> bool {
         self.shared.client().is_some_and(|c| c.is_logged_in())
@@ -232,6 +257,11 @@ impl BridgeHandle {
         let _ = self.shared.stop.send(true);
         let mut done = self.shared.done.clone();
         let _ = tokio::time::timeout(SHUTDOWN_WAIT, done.wait_for(|finished| *finished)).await;
+    }
+
+    fn server_now(&self) -> i64 {
+        let skew = self.shared.skew.lock().unwrap_or_else(|e| e.into_inner());
+        Utc::now().timestamp() - skew.offset()
     }
 
     fn client(&self) -> Result<Arc<Client>, String> {
@@ -323,7 +353,7 @@ impl BridgeHandle {
             sender: own,
             sender_raw: author,
             from_me: true,
-            ts: now_unix(),
+            ts: self.server_now(),
             ..Meta::default()
         };
         match convert::build(&meta, &result.message) {
@@ -395,6 +425,29 @@ impl BridgeHandle {
         .await
     }
 
+    pub async fn find_number(&self, number: &str) -> Result<String, String> {
+        let digits = convert::dial_number(number)
+            .ok_or_else(|| "Digite o número com DDD".to_string())?;
+        let client = self.client()?;
+        let found = within(CALL_TIMEOUT, "procurar o número", async {
+            client
+                .contacts()
+                .is_on_whatsapp(&[Jid::pn(digits.as_str())])
+                .await
+                .map_err(|e| failure("procurar o número", &e))
+        })
+        .await?;
+        let result = found
+            .into_iter()
+            .find(|result| result.is_registered)
+            .ok_or_else(|| "Esse número não está no WhatsApp".to_string())?;
+        let jid = match result.pn_jid {
+            Some(phone) if result.jid.is_lid() => phone,
+            _ => result.jid,
+        };
+        Ok(jid.to_non_ad_string())
+    }
+
     pub async fn participants(&self, jid: &str) -> Result<Vec<WireParticipant>, String> {
         let client = self.client()?;
         let group = parse_jid(jid)?;
@@ -420,6 +473,10 @@ impl BridgeHandle {
             .map(|j| j.user_base().to_string())
             .collect();
         let conn = self.db().ok();
+        let profiles = conn
+            .as_ref()
+            .and_then(|conn| super::profile_names(conn, jid).ok())
+            .unwrap_or_default();
         let mut list = Vec::with_capacity(metadata.participants.len());
         for participant in &metadata.participants {
             let phone = participant.phone_number.as_ref();
@@ -436,6 +493,9 @@ impl BridgeHandle {
                 .as_ref()
                 .and_then(|conn| super::display_name(conn, &known))
                 .or_else(|| self.shared.name_of(&known))
+                .or_else(|| profiles.get(&known).cloned())
+                .or_else(|| profiles.get(&participant.jid.to_non_ad_string()).cloned())
+                .or_else(|| participant.username.as_ref().map(|name| name.to_string()))
                 .or_else(|| super::phone_label(&known))
                 .unwrap_or_else(|| participant.jid.user_base().to_string());
             list.push(WireParticipant {
@@ -466,6 +526,11 @@ impl BridgeHandle {
             context
                 .get_or_insert_with(wa::ContextInfo::default)
                 .mentioned_jid = mentions;
+        }
+        if chat.is_group() && super::mentions_everyone(text) {
+            context
+                .get_or_insert_with(wa::ContextInfo::default)
+                .non_jid_mentions = Some(1);
         }
         let message = match context {
             Some(context) => wa::Message::text_with_context(text, context),
@@ -642,7 +707,7 @@ impl BridgeHandle {
             de: own,
             minha: true,
             emoji: emoji.trim().to_string(),
-            em: now_unix(),
+            em: self.server_now(),
         })
     }
 
@@ -676,7 +741,7 @@ impl BridgeHandle {
             de: own,
             minha: true,
             texto: text.trim().to_string(),
-            em: now_unix(),
+            em: self.server_now(),
         })
     }
 
@@ -707,7 +772,7 @@ impl BridgeHandle {
             de: own,
             minha: true,
             admin: false,
-            em: now_unix(),
+            em: self.server_now(),
         })
     }
 
@@ -1356,6 +1421,13 @@ impl Convert {
     async fn live_meta(&self, inbound: &InboundMessage, memo: &mut HashMap<String, Jid>) -> Meta {
         let info = &inbound.info;
         let source = &info.source;
+        if !info.is_offline {
+            self.shared
+                .skew
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .observe(Utc::now().timestamp(), info.timestamp.as_secs());
+        }
         let mut chat = self.resolve(&source.chat, memo).await;
         if chat.is_lid() && !source.is_group {
             let alternative = if source.is_from_me {
@@ -1536,6 +1608,11 @@ impl Convert {
                     jid,
                     update.action.archived.unwrap_or(false),
                 ));
+            }
+            Event::DeleteMessageForMeUpdate(update) => {
+                let mut memo = HashMap::new();
+                let jid = self.resolve(&update.chat_jid, &mut memo).await.to_string();
+                events.push(BridgeEvent::DeletedForMe(jid, update.message_id.clone()));
             }
             Event::FavoriteStickerUpdate(update) => {
                 events.push(BridgeEvent::FavoriteSticker(
@@ -1746,6 +1823,7 @@ impl EventHandler for Forward {
             EventKind::Messages,
             EventKind::HistorySync,
             EventKind::ArchiveUpdate,
+            EventKind::DeleteMessageForMeUpdate,
             EventKind::ContactUpdate,
             EventKind::TemporaryBan,
             EventKind::ConnectFailure,

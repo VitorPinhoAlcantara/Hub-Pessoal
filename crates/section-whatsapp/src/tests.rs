@@ -315,8 +315,12 @@ fn mentions_become_numbers_and_everyone_tags_all() {
     assert_eq!(jids, ["5511@s.whatsapp.net", "77@lid"]);
     let everyone = vec!["1@lid".to_string(), "2@lid".to_string()];
     let (text, jids) = apply_mentions("@todos reunião", &[], &everyone);
-    assert_eq!(text, "@todos reunião");
+    assert_eq!(text, "@all reunião");
     assert_eq!(jids, everyone);
+    let allan = vec![("Allan".to_string(), "9@lid".to_string())];
+    let (text, jids) = apply_mentions("oi @Allan", &allan, &everyone);
+    assert_eq!(text, "oi @9");
+    assert_eq!(jids, ["9@lid"]);
 }
 
 const ANA: &str = "ana@s.whatsapp.net";

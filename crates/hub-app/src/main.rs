@@ -4,6 +4,8 @@ mod app;
 mod app_icon;
 mod appearance;
 mod maintenance;
+mod inbox;
+mod search;
 mod shell;
 mod streams;
 

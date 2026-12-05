@@ -32,11 +32,16 @@ fn status_line(section: &WhatsApp) -> hub_ui_kit::iced::Element<'_, Message> {
         Connection::Offline(_) => ("Desconectado".to_string(), danger()),
     };
     let content: hub_ui_kit::iced::Element<'_, Message> =
-        if section.status_hover && section.is_running() {
-            button(small("Desligar").color(danger()))
+        if section.status_hover {
+            let (action, tone, message) = if section.is_running() {
+                ("Desligar", danger(), Message::SwitchOff)
+            } else {
+                ("Conectar", accent(), Message::Retry)
+            };
+            button(small(action).color(tone))
                 .padding([units(1), units(2)])
                 .style(style::ghost)
-                .on_press(Message::SwitchOff)
+                .on_press(message)
                 .into()
         } else {
             container(
@@ -208,7 +213,8 @@ pub fn list(section: &WhatsApp) -> hub_ui_kit::iced::Element<'_, Message> {
             row![
                 title("WhatsApp"),
                 space().width(Length::Fill),
-                status_line(section)
+                status_line(section),
+                icon_button(Icon::Plus, text_secondary(), Some(Message::NewChatOpen)),
             ]
             .align_y(Alignment::Center),
             text_field(

@@ -18,7 +18,7 @@ pub const PREVIEW_SIZE: u32 = 640;
 pub const AVATAR_SIZE: u32 = 96;
 pub const STICKER_PICKER: usize = 30;
 pub const STICKER_PREVIEW: u32 = 128;
-pub const PHOTO_CANDIDATES: usize = 30;
+pub const PHOTO_CANDIDATES: usize = 200;
 pub const WINDOW_SIZE: usize = 60;
 pub const WINDOW_STEP: usize = 60;
 pub const JUMP_TAIL: usize = 3;
@@ -268,6 +268,15 @@ pub enum Dialog {
     Forward(ForwardState),
     ConfirmRevoke(String),
     ConfirmDeleteLocal(String),
+    NewChat(NewChatState),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewChatState {
+    pub number: String,
+    pub contacts: Vec<(String, String)>,
+    pub checking: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

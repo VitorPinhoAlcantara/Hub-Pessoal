@@ -238,6 +238,52 @@ pub fn classify(base: &wa::Message) -> Option<Parts> {
     Some(Parts::new(MessageKind::Other, String::new()))
 }
 
+fn vcard_number(vcard: &str) -> Option<String> {
+    let line = vcard.lines().find(|line| {
+        line.split([':', ';'])
+            .next()
+            .and_then(|key| key.rsplit('.').next())
+            .is_some_and(|key| key.eq_ignore_ascii_case("TEL"))
+    })?;
+    if let Some((_, rest)) = line.split_once("waid=") {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        return Some(format!("+{digits}"));
+    }
+    let value = line.rsplit(':').next()?.trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+pub fn shared_contacts(raw: &[u8]) -> Vec<(String, String)> {
+    let Ok(message) = waproto::codec::message_decode(raw) else {
+        return Vec::new();
+    };
+    let base = message.get_base_message();
+    let single = base.contact_message.as_option().into_iter();
+    let many = base
+        .contacts_array_message
+        .as_option()
+        .into_iter()
+        .flat_map(|array| array.contacts.iter());
+    single
+        .chain(many)
+        .filter_map(|contact| {
+            let number = vcard_number(contact.vcard.as_deref()?)?;
+            Some((contact.display_name.clone().unwrap_or_default(), number))
+        })
+        .collect()
+}
+
+pub fn dial_number(input: &str) -> Option<String> {
+    let digits: String = input.chars().filter(char::is_ascii_digit).collect();
+    if !(8..=15).contains(&digits.len()) {
+        return None;
+    }
+    if !input.trim_start().starts_with('+') && matches!(digits.len(), 10 | 11) {
+        return Some(format!("55{digits}"));
+    }
+    Some(digits)
+}
+
 fn clip(text: &str) -> String {
     if text.chars().count() <= QUOTE_LIMIT {
         return text.to_string();
@@ -302,6 +348,12 @@ pub fn build(meta: &Meta, message: &wa::Message) -> Content {
     let mut text = parts.text;
     for token in &meta.own_tokens {
         text = super::replace_mention(&text, token, "você");
+    }
+    if base
+        .context_info()
+        .is_some_and(|context| context.non_jid_mentions.unwrap_or(0) > 0)
+    {
+        text = super::replace_mention(&text, "all", "todos");
     }
     Content::Message(Box::new(WireMessage {
         id: meta.id.clone(),

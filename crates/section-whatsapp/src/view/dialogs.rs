@@ -320,6 +320,50 @@ fn forward_dialog<'a>(section: &'a WhatsApp, state: &'a ForwardState) -> Element
     .into()
 }
 
+fn new_chat_dialog<'a>(state: &'a NewChatState) -> Element<'a, Message> {
+    let mut content = column![heading("Nova conversa")].spacing(units(3));
+    if state.contacts.is_empty() {
+        content = content.push(
+            text_field("Número com DDD", &state.number, Message::NewChatChanged)
+                .on_submit(Message::NewChatSubmit),
+        );
+    } else {
+        content = content.push(state.contacts.iter().fold(
+            Column::new().spacing(2),
+            |col, (name, number)| {
+                col.push(
+                    button(column![body(name.as_str()), small(number.as_str())].spacing(2))
+                        .padding([units(1), units(2)])
+                        .width(Length::Fill)
+                        .style(style::ghost)
+                        .on_press(Message::NewChatPicked(name.clone(), number.clone())),
+                )
+            },
+        ));
+    }
+    if let Some(error) = &state.error {
+        content = content.push(small(error.as_str()).color(danger()));
+    }
+    let mut actions = row![
+        space().width(Length::Fill),
+        ghost_button("Cancelar", Some(Message::DialogClosed)),
+    ]
+    .spacing(units(2));
+    if state.checking {
+        actions = actions.push(muted("Procurando"));
+    } else if state.contacts.is_empty() {
+        actions = actions.push(
+            button(text("Conversar").size(FONT_SIZE))
+                .padding([units(2), units(4)])
+                .style(style::primary)
+                .on_press_maybe(
+                    (!state.number.trim().is_empty()).then_some(Message::NewChatSubmit),
+                ),
+        );
+    }
+    content.push(actions).width(380).into()
+}
+
 pub fn overlay<'a>(section: &'a WhatsApp, base: Element<'a, Message>) -> Element<'a, Message> {
     let Some(dialog) = &section.dialog else {
         return base;
@@ -327,6 +371,7 @@ pub fn overlay<'a>(section: &'a WhatsApp, base: Element<'a, Message>) -> Element
     let content: Element<'a, Message> = match dialog {
         Dialog::React(id) => react_dialog(section, id),
         Dialog::Forward(state) => forward_dialog(section, state),
+        Dialog::NewChat(state) => new_chat_dialog(state),
         Dialog::ConfirmRevoke(id) => confirm(
             "Apagar para todos?".to_string(),
             "A mensagem some para todos na conversa. Isso não pode ser desfeito.".to_string(),

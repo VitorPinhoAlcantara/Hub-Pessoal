@@ -240,6 +240,9 @@ fn message_list(section: &WhatsApp, group: bool) -> Element<'_, Message> {
 }
 
 fn chat(section: &WhatsApp) -> Element<'_, Message> {
+    if matches!(section.connection(), Connection::Qr(_)) {
+        return pairing(section);
+    }
     let Some(conversation) = section.selected() else {
         return if section.is_connected() {
             container(muted("Escolha uma conversa"))

@@ -1190,3 +1190,41 @@ fn sticker_image_becomes_square_webp() {
         (engine::STICKER_SIZE, engine::STICKER_SIZE)
     );
 }
+
+#[test]
+fn dial_numbers_gain_the_country_code_only_when_missing() {
+    let dial = |input| convert::dial_number(input);
+    assert_eq!(dial("(79) 99999-8888").as_deref(), Some("5579999998888"));
+    assert_eq!(dial("+1 415 555 2671").as_deref(), Some("14155552671"));
+    assert_eq!(dial("5579999998888").as_deref(), Some("5579999998888"));
+    assert_eq!(dial("123"), None);
+}
+
+#[test]
+fn shared_contacts_read_the_number_from_the_vcard() {
+    let mut contact = wa::message::ContactMessage::default();
+    contact.display_name = Some("Ana".into());
+    contact.vcard =
+        Some("BEGIN:VCARD\nitem1.TEL;waid=5579999998888:+55 79 99999-8888\nEND:VCARD".into());
+    let mut message = wa::Message::default();
+    message.contact_message = MessageField::some(contact);
+    let raw = whatsapp_rust::waproto::codec::message_to_vec(&message);
+    assert_eq!(
+        convert::shared_contacts(&raw),
+        [("Ana".to_string(), "+5579999998888".to_string())]
+    );
+}
+
+#[test]
+fn clock_skew_uses_the_freshest_sample_and_ignores_absurd_ones() {
+    let mut skew = super::engine::ClockSkew::default();
+    assert_eq!(skew.offset(), 0);
+    skew.observe(1_040, 1_000);
+    skew.observe(1_131, 1_100);
+    skew.observe(9_000, 1_000);
+    assert_eq!(skew.offset(), 31);
+    for step in 0..20 {
+        skew.observe(2_000 + step, 2_000 + step);
+    }
+    assert_eq!(skew.offset(), 0);
+}

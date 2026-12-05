@@ -1,35 +1,163 @@
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::NaiveDateTime;
 
+use crate::platform::ActionHandler;
+
+const MAX_ENTRIES: usize = 50;
+
+pub type SharedHandler = Arc<Mutex<Option<ActionHandler>>>;
+
+pub fn take_handler(handler: &SharedHandler) -> Option<ActionHandler> {
+    handler.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub actions: Vec<(String, String)>,
+    pub at: NaiveDateTime,
+    pub read: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadChats {
+    pub messages: usize,
+    pub at: NaiveDateTime,
+}
+
+#[derive(Default)]
+struct State {
+    muted_until: Option<NaiveDateTime>,
+    entries: Vec<(Entry, Option<SharedHandler>)>,
+    next_id: u64,
+    unread: BTreeMap<String, usize>,
+    unread_at: NaiveDateTime,
+}
+
 #[derive(Clone, Default)]
 pub struct Notifier {
-    muted_until: Arc<Mutex<Option<NaiveDateTime>>>,
+    state: Arc<Mutex<State>>,
 }
 
 impl Notifier {
-    fn lock(&self) -> MutexGuard<'_, Option<NaiveDateTime>> {
-        self.muted_until.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn mute_until(&self, until: NaiveDateTime) {
-        *self.lock() = Some(until);
+        self.lock().muted_until = Some(until);
     }
 
     pub fn clear(&self) {
-        *self.lock() = None;
+        self.lock().muted_until = None;
     }
 
     pub fn muted_until(&self, now: NaiveDateTime) -> Option<NaiveDateTime> {
         let mut state = self.lock();
-        match *state {
+        match state.muted_until {
             Some(until) if now < until => Some(until),
             Some(_) => {
-                *state = None;
+                state.muted_until = None;
                 None
             }
             None => None,
         }
+    }
+
+    pub fn push(
+        &self,
+        title: String,
+        body: String,
+        actions: Vec<(String, String)>,
+        at: NaiveDateTime,
+        handler: Option<SharedHandler>,
+    ) -> u64 {
+        let mut state = self.lock();
+        state.next_id += 1;
+        let id = state.next_id;
+        let entry = Entry {
+            id,
+            title,
+            body,
+            actions,
+            at,
+            read: false,
+        };
+        state.entries.insert(0, (entry, handler));
+        state.entries.truncate(MAX_ENTRIES);
+        id
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
+        self.lock()
+            .entries
+            .iter()
+            .map(|(entry, _)| entry.clone())
+            .collect()
+    }
+
+    pub fn resolve(&self, id: u64) -> Option<SharedHandler> {
+        let mut state = self.lock();
+        let (entry, handler) = state.entries.iter_mut().find(|(e, _)| e.id == id)?;
+        entry.read = true;
+        entry.actions.clear();
+        handler.take()
+    }
+
+    pub fn mark_read(&self, id: u64) {
+        if let Some((entry, _)) = self.lock().entries.iter_mut().find(|(e, _)| e.id == id) {
+            entry.read = true;
+        }
+    }
+
+    pub fn remove(&self, id: u64) {
+        self.lock().entries.retain(|(entry, _)| entry.id != id);
+    }
+
+    pub fn mark_all_read(&self) {
+        let mut state = self.lock();
+        state.unread.clear();
+        for (entry, _) in &mut state.entries {
+            entry.read = true;
+        }
+    }
+
+    pub fn remove_all(&self) {
+        let mut state = self.lock();
+        state.unread.clear();
+        state.entries.clear();
+    }
+
+    pub fn add_unread(&self, chat: &str, messages: usize, at: NaiveDateTime) {
+        let mut state = self.lock();
+        *state.unread.entry(chat.to_string()).or_default() += messages;
+        state.unread_at = at;
+    }
+
+    pub fn clear_unread(&self, chat: &str) -> bool {
+        self.lock().unread.remove(chat).is_some()
+    }
+
+    pub fn clear_all_unread(&self) {
+        self.lock().unread.clear();
+    }
+
+    pub fn unread_chats(&self) -> Option<UnreadChats> {
+        let state = self.lock();
+        (!state.unread.is_empty()).then(|| UnreadChats {
+            messages: state.unread.values().sum(),
+            at: state.unread_at,
+        })
+    }
+
+    pub fn pending(&self) -> usize {
+        let state = self.lock();
+        let entries = state.entries.iter().filter(|(e, _)| !e.read).count();
+        entries + usize::from(!state.unread.is_empty())
     }
 }
 
@@ -108,5 +236,35 @@ mod tests {
         assert_eq!(events.try_recv().unwrap(), HubEvent::NotificationsChanged);
         ctx.notify(note(), None);
         assert_eq!(platform.notifications().len(), 1);
+    }
+
+    #[test]
+    fn muted_notifications_still_reach_the_inbox_and_run_their_action_once() {
+        let (ctx, platform, _) = setup();
+        ctx.mute_notifications(1);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        ctx.notify(
+            note(),
+            Some(Box::new(move |action| sender.send(action).unwrap())),
+        );
+        assert!(platform.notifications().is_empty());
+        assert_eq!(ctx.notifier.pending(), 1);
+        let id = ctx.notifier.entries()[0].id;
+        ctx.run_notification(id, "abrir");
+        ctx.run_notification(id, "abrir");
+        assert_eq!(receiver.try_iter().collect::<Vec<_>>(), [Some("abrir".to_string())]);
+        assert_eq!(ctx.notifier.pending(), 0);
+    }
+
+    #[test]
+    fn unread_chats_count_as_one_pending_item() {
+        let (ctx, _, clock) = setup();
+        ctx.notifier.add_unread("a", 2, clock.now());
+        ctx.notifier.add_unread("b", 1, clock.now());
+        assert_eq!(ctx.notifier.pending(), 1);
+        assert_eq!(ctx.notifier.unread_chats().unwrap().messages, 3);
+        assert!(ctx.notifier.clear_unread("a"));
+        assert!(ctx.notifier.clear_unread("b"));
+        assert_eq!(ctx.notifier.unread_chats(), None);
     }
 }
