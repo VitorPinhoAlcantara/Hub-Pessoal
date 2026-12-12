@@ -12,7 +12,7 @@ use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use rusqlite::Connection;
 use tokio::sync::watch;
-use whatsapp_rust::buffa::Message as _;
+use whatsapp_rust::waproto::protobuf::Message as _;
 use whatsapp_rust::download::DownloadLimits;
 use whatsapp_rust::prelude::{
     Bot, BotHandle, Client, Event, EventHandler, EventInterest, EventKind, InboundMessage, Jid,
@@ -212,7 +212,11 @@ async fn within<T>(
 }
 
 fn failure(what: &str, error: &dyn std::fmt::Display) -> String {
-    format!("Não foi possível {what}: {error}")
+    tracing::warn!(%error, "não foi possível {what}");
+    match crate::channel::Channel::current() {
+        crate::channel::Channel::Dev => format!("Não foi possível {what}: {error}"),
+        crate::channel::Channel::Release => format!("Não foi possível {what}. Tente de novo."),
+    }
 }
 
 fn send_failure(what: &str, error: &SendError) -> String {

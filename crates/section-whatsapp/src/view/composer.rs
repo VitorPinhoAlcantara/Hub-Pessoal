@@ -123,10 +123,12 @@ fn suggestions(section: &WhatsApp) -> Option<Element<'_, Message>> {
     if list.is_empty() {
         return None;
     }
+    let chosen = section.mention_selected();
     Some(
         container(
-            list.into_iter()
-                .fold(Column::new().spacing(2), |col, (name, jid)| {
+            list.into_iter().enumerate().fold(
+                Column::new().spacing(2),
+                |col, (index, (name, jid))| {
                     let label = if jid.is_none() {
                         format!("@{name} (marca todo mundo)")
                     } else {
@@ -136,10 +138,11 @@ fn suggestions(section: &WhatsApp) -> Option<Element<'_, Message>> {
                         button(text(label).size(FONT_SIZE))
                             .padding([units(1), units(2)])
                             .width(Length::Fill)
-                            .style(style::ghost)
+                            .style(style::toggle(index == chosen))
                             .on_press(Message::MentionPicked(name, jid)),
                     )
-                }),
+                },
+            ),
         )
         .padding(units(1))
         .width(Length::Fill)
@@ -149,11 +152,16 @@ fn suggestions(section: &WhatsApp) -> Option<Element<'_, Message>> {
 }
 
 fn composer_binding(press: KeyPress) -> Option<Binding<Message>> {
-    if matches!(press.status, text_editor::Status::Focused { .. })
-        && matches!(press.key, Key::Named(key::Named::Enter))
-        && !press.modifiers.shift()
-    {
-        return Some(Binding::Custom(Message::Send));
+    if matches!(press.status, text_editor::Status::Focused { .. }) {
+        match press.key {
+            Key::Named(key::Named::Enter) if !press.modifiers.shift() => {
+                return Some(Binding::Custom(Message::Send));
+            }
+            Key::Named(key::Named::Tab) => {
+                return Some(Binding::Custom(Message::MentionMove(press.modifiers.shift())));
+            }
+            _ => {}
+        }
     }
     Binding::from_key_press(press)
 }

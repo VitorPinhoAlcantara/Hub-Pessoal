@@ -47,6 +47,7 @@ impl WhatsApp {
     }
 
     pub(crate) fn draft_changed(&mut self, text: String) -> Task<Message> {
+        self.mention_index = 0;
         let Some(draft) = self.draft_mut() else {
             return Task::none();
         };
@@ -75,6 +76,7 @@ impl WhatsApp {
     }
 
     pub(crate) fn mention_picked(&mut self, name: String, jid: Option<String>) -> Task<Message> {
+        self.mention_index = 0;
         let Some(draft) = self.draft_mut() else {
             return Task::none();
         };
@@ -164,11 +166,7 @@ impl WhatsApp {
         let Some(outgoing) = self.prepare_send() else {
             return Task::none();
         };
-        let everyone: Vec<String> = self
-            .group_participants()
-            .map(|list| list.iter().map(|p| p.jid.clone()).collect())
-            .unwrap_or_default();
-        Task::batch([dispatch(handle, outgoing, everyone), scroll_bottom()])
+        Task::batch([dispatch(handle, outgoing), scroll_bottom()])
     }
 
     pub(crate) fn send_files(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
@@ -191,7 +189,7 @@ impl WhatsApp {
         };
         draft.text.clear();
         self.sending.insert(jid);
-        dispatch(handle, outgoing, Vec::new())
+        dispatch(handle, outgoing)
     }
 
     pub(crate) fn sent(
@@ -214,7 +212,7 @@ impl WhatsApp {
             .filter_map(|r| r.as_ref().err().cloned())
             .collect();
         if !errors.is_empty() {
-            self.error = Some(format!("Não foi possível enviar: {}", errors.join("\n")));
+            self.error = Some(errors.join("\n"));
         }
         if !succeeded {
             self.restore(out.clone());
@@ -288,7 +286,7 @@ impl WhatsApp {
     }
 }
 
-fn dispatch(handle: BridgeHandle, out: Outgoing, everyone: Vec<String>) -> Task<Message> {
+fn dispatch(handle: BridgeHandle, out: Outgoing) -> Task<Message> {
     let jid = out.jid.clone();
     let reply = out.reply.as_ref().map(|r| r.id.clone());
     if let Some(edit) = out.edit.clone() {
@@ -336,7 +334,7 @@ fn dispatch(handle: BridgeHandle, out: Outgoing, everyone: Vec<String>) -> Task<
                 }
                 return results;
             }
-            let (text, mentions) = apply_mentions(&out.text, &out.mentions, &everyone);
+            let (text, mentions) = apply_mentions(&out.text, &out.mentions, jid.ends_with("@g.us"));
             vec![handle.send_text(&jid, &text, mentions, reply).await]
         },
         move |results| Message::Sent(sent.clone(), results),

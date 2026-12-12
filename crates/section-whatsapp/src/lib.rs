@@ -50,7 +50,7 @@ static SAVED_DRAFTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 pub fn apply_mentions(
     text: &str,
     mentions: &[(String, String)],
-    everyone: &[String],
+    group: bool,
 ) -> (String, Vec<String>) {
     let mut sorted: Vec<&(String, String)> = mentions.iter().collect();
     sorted.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
@@ -64,9 +64,8 @@ pub fn apply_mentions(
             jids.push(jid.clone());
         }
     }
-    if !everyone.is_empty() && whatsapp::mentions_everyone(&out) {
+    if group && whatsapp::mentions_everyone(&out) {
         out = out.replace(&format!("@{EVERYONE}"), "@all");
-        jids.extend(everyone.iter().cloned());
     }
     jids.sort();
     jids.dedup();
@@ -113,6 +112,7 @@ pub enum Message {
     AttachFiles,
     ParticipantsLoaded(String, Result<Vec<WireParticipant>, String>),
     MentionPicked(String, Option<String>),
+    MentionMove(bool),
     FilesPicked(Vec<PathBuf>),
     TogglePinned(String),
     ConversationPressed(String),
@@ -308,6 +308,7 @@ pub struct WhatsApp {
     sticker_previews: HashMap<String, Option<Handle>>,
     sticker_failed: HashSet<String>,
     editor: text_editor::Content,
+    pub(crate) mention_index: usize,
 }
 
 impl WhatsApp {
@@ -375,6 +376,7 @@ impl WhatsApp {
             sticker_previews: HashMap::new(),
             sticker_failed: HashSet::new(),
             editor: text_editor::Content::new(),
+            mention_index: 0,
         };
         section.sync_status();
         section.reload_list();
@@ -534,6 +536,23 @@ impl WhatsApp {
                 .map(|p| (p.nome.clone(), Some(p.jid.clone()))),
         );
         list
+    }
+
+    pub fn mention_selected(&self) -> usize {
+        let count = self.mention_suggestions().len().max(1);
+        self.mention_index % count
+    }
+
+    fn mention_choice(&self) -> Option<(String, Option<String>)> {
+        let list = self.mention_suggestions();
+        list.get(self.mention_selected()).cloned()
+    }
+
+    fn update_mention_pick(&mut self) -> Task<Message> {
+        match self.mention_choice() {
+            Some((name, jid)) => self.mention_picked(name, jid),
+            None => Task::none(),
+        }
     }
 
     pub fn drop_target(&self, jid: &str) -> bool {
@@ -788,7 +807,24 @@ impl WhatsApp {
                 Task::none()
             }
             Message::MentionPicked(name, jid) => self.mention_picked(name, jid),
-            Message::Send => self.send(),
+            Message::Send => match self.mention_choice() {
+                Some((name, jid)) => self.mention_picked(name, jid),
+                None => self.send(),
+            },
+            Message::MentionMove(back) => {
+                let count = self.mention_suggestions().len();
+                if count == 1 {
+                    return self.update_mention_pick();
+                }
+                if count > 1 {
+                    self.mention_index = if back {
+                        (self.mention_index % count + count - 1) % count
+                    } else {
+                        (self.mention_index + 1) % count
+                    };
+                }
+                Task::none()
+            }
             Message::Sent(out, results) => self.sent(out, results),
             Message::AliasEdit => {
                 self.alias = self.selected().map(|c| c.alias.clone().unwrap_or_default());

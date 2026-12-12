@@ -344,7 +344,7 @@ fn main_area(app: &App) -> Element<'_, Message> {
         panels = panels.push(row![handle, chat.view().map(Message::Chat)]);
     }
     let area = container(panels)
-        .padding(Padding::default().right(GAP_PANEL).bottom(GAP_PANEL))
+        .padding(GAP_PANEL)
         .width(Length::Fill)
         .height(Length::Fill);
     match (&app.player, app.player_open) {
