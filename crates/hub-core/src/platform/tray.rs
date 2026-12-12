@@ -27,12 +27,12 @@ fn badged(image: &TrayImage) -> TrayImage {
     let radius = image.width.min(image.height) as f32 * 0.28;
     let center_x = image.width as f32 - radius;
     let center_y = image.height as f32 - radius;
-    for (index, pixel) in out.rgba.chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in out.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let index = index as u32;
         let x = (index % image.width.max(1)) as f32 + 0.5;
         let y = (index / image.width.max(1)) as f32 + 0.5;
         if (x - center_x).hypot(y - center_y) <= radius {
-            pixel.copy_from_slice(&BADGE_COLOR);
+            *pixel = BADGE_COLOR;
         }
     }
     out

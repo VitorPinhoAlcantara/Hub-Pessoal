@@ -31,33 +31,32 @@ fn status_line(section: &WhatsApp) -> hub_ui_kit::iced::Element<'_, Message> {
         Connection::Connected(_) => ("Conectado".to_string(), WHATSAPP_GREEN),
         Connection::Offline(_) => ("Desconectado".to_string(), danger()),
     };
-    let content: hub_ui_kit::iced::Element<'_, Message> =
-        if section.status_hover {
-            let (action, tone, message) = if section.is_running() {
-                ("Desligar", danger(), Message::SwitchOff)
-            } else {
-                ("Conectar", accent(), Message::Retry)
-            };
-            button(small(action).color(tone))
-                .padding([units(1), units(2)])
-                .style(style::ghost)
-                .on_press(message)
-                .into()
+    let content: hub_ui_kit::iced::Element<'_, Message> = if section.status_hover {
+        let (action, tone, message) = if section.is_running() {
+            ("Desligar", danger(), Message::SwitchOff)
         } else {
-            container(
-                row![
-                    container(space())
-                        .width(8)
-                        .height(8)
-                        .style(style::dot(color)),
-                    small(label).color(color),
-                ]
-                .spacing(units(2))
-                .align_y(Alignment::Center),
-            )
-            .padding([units(1), units(2)])
-            .into()
+            ("Conectar", accent(), Message::Retry)
         };
+        button(small(action).color(tone))
+            .padding([units(1), units(2)])
+            .style(style::ghost)
+            .on_press(message)
+            .into()
+    } else {
+        container(
+            row![
+                container(space())
+                    .width(8)
+                    .height(8)
+                    .style(style::dot(color)),
+                small(label).color(color),
+            ]
+            .spacing(units(2))
+            .align_y(Alignment::Center),
+        )
+        .padding([units(1), units(2)])
+        .into()
+    };
     mouse_area(content)
         .on_enter(Message::StatusHovered(true))
         .on_exit(Message::StatusHovered(false))

@@ -10,8 +10,8 @@ use hub_core::platform::{self, MediaCommand, TrayEvent, TrayImage, TrayMenuState
 use hub_core::player::PlayerCommand;
 use hub_core::scheduler;
 use hub_core::scripts::Origin;
-use hub_core::shortcuts;
 use hub_core::scripts::runner::{self, RunEvent};
+use hub_core::shortcuts;
 use hub_core::watcher::{self, ConfigWatcher};
 use hub_ui_kit::{ContextMenu, Icon, MenuItem, Section, style};
 use iced::keyboard::{self, Modifiers};
@@ -1462,9 +1462,8 @@ impl App {
                 subscriptions.push(event::listen_with(search_keys));
             }
             if !self.confirmations.is_empty() {
-                subscriptions.push(
-                    iced::time::every(Duration::from_secs(1)).map(|_| Message::ConfirmTick),
-                );
+                subscriptions
+                    .push(iced::time::every(Duration::from_secs(1)).map(|_| Message::ConfirmTick));
             }
             if self.resizing_chat {
                 subscriptions.push(event::listen_with(resize_events));
@@ -1529,7 +1528,10 @@ fn shortcut_keys(event: Event, _status: event::Status, _window: window::Id) -> O
     else {
         return None;
     };
-    if matches!(key.as_ref(), keyboard::Key::Named(keyboard::key::Named::Escape)) {
+    if matches!(
+        key.as_ref(),
+        keyboard::Key::Named(keyboard::key::Named::Escape)
+    ) {
         return Some(Message::ConfirmEscape);
     }
     if !modifiers.contains(Modifiers::CTRL) {

@@ -3,7 +3,9 @@ use hub_core::notifications::{Entry, UnreadChats};
 use hub_ui_kit::tokens::*;
 use hub_ui_kit::widgets::*;
 use hub_ui_kit::{Icon, style};
-use iced::widget::{Column, button, column, container, mouse_area, opaque, row, space, stack, text};
+use iced::widget::{
+    Column, button, column, container, mouse_area, opaque, row, space, stack, text,
+};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -32,9 +34,7 @@ pub fn counted<'a>(content: impl Into<Element<'a, Message>>, count: usize) -> El
     .style(style::dot(danger()));
     stack![
         content,
-        container(mark)
-            .width(Length::Fill)
-            .align_x(Alignment::End)
+        container(mark).width(Length::Fill).align_x(Alignment::End)
     ]
     .into()
 }
@@ -90,7 +90,11 @@ fn card<'a>(
         iced::widget::tooltip::Position::Left,
     ));
     let line = row![
-        icon(glyph, ICON_SIZE, if unread { accent() } else { text_secondary() }),
+        icon(
+            glyph,
+            ICON_SIZE,
+            if unread { accent() } else { text_secondary() }
+        ),
         content.width(Length::Fill),
         tools,
     ]
@@ -162,11 +166,9 @@ pub fn view<'a>(app: &App) -> Element<'a, Message> {
             .padding(units(8))
             .into()
     } else {
-        iced::widget::scrollable(
-            container(list).padding(Padding::default().right(units(3))),
-        )
-        .style(style::scroll)
-        .into()
+        iced::widget::scrollable(container(list).padding(Padding::default().right(units(3))))
+            .style(style::scroll)
+            .into()
     };
     let header = row![
         heading("Notificações"),
@@ -189,11 +191,7 @@ pub fn view<'a>(app: &App) -> Element<'a, Message> {
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Alignment::End)
-            .padding(
-                Padding::default()
-                    .top(TOOLBAR_HEIGHT)
-                    .right(RIGHT_GAP),
-            ),
+            .padding(Padding::default().top(TOOLBAR_HEIGHT).right(RIGHT_GAP)),
     )
     .on_press(Message::InboxClose)
     .into()

@@ -252,7 +252,10 @@ mod tests {
         let id = ctx.notifier.entries()[0].id;
         ctx.run_notification(id, "abrir");
         ctx.run_notification(id, "abrir");
-        assert_eq!(receiver.try_iter().collect::<Vec<_>>(), [Some("abrir".to_string())]);
+        assert_eq!(
+            receiver.try_iter().collect::<Vec<_>>(),
+            [Some("abrir".to_string())]
+        );
         assert_eq!(ctx.notifier.pending(), 0);
     }
 

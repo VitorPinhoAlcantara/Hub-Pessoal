@@ -125,25 +125,23 @@ fn suggestions(section: &WhatsApp) -> Option<Element<'_, Message>> {
     }
     let chosen = section.mention_selected();
     Some(
-        container(
-            list.into_iter().enumerate().fold(
-                Column::new().spacing(2),
-                |col, (index, (name, jid))| {
-                    let label = if jid.is_none() {
-                        format!("@{name} (marca todo mundo)")
-                    } else {
-                        format!("@{name}")
-                    };
-                    col.push(
-                        button(text(label).size(FONT_SIZE))
-                            .padding([units(1), units(2)])
-                            .width(Length::Fill)
-                            .style(style::toggle(index == chosen))
-                            .on_press(Message::MentionPicked(name, jid)),
-                    )
-                },
-            ),
-        )
+        container(list.into_iter().enumerate().fold(
+            Column::new().spacing(2),
+            |col, (index, (name, jid))| {
+                let label = if jid.is_none() {
+                    format!("@{name} (marca todo mundo)")
+                } else {
+                    format!("@{name}")
+                };
+                col.push(
+                    button(text(label).size(FONT_SIZE))
+                        .padding([units(1), units(2)])
+                        .width(Length::Fill)
+                        .style(style::toggle(index == chosen))
+                        .on_press(Message::MentionPicked(name, jid)),
+                )
+            },
+        ))
         .padding(units(1))
         .width(Length::Fill)
         .style(style::elevated)
@@ -158,7 +156,9 @@ fn composer_binding(press: KeyPress) -> Option<Binding<Message>> {
                 return Some(Binding::Custom(Message::Send));
             }
             Key::Named(key::Named::Tab) => {
-                return Some(Binding::Custom(Message::MentionMove(press.modifiers.shift())));
+                return Some(Binding::Custom(Message::MentionMove(
+                    press.modifiers.shift(),
+                )));
             }
             _ => {}
         }
@@ -223,37 +223,37 @@ pub fn composer(section: &WhatsApp) -> Element<'_, Message> {
     };
     let attach_enabled = !sending && draft.edit.is_none();
     column![
-            stack,
-            row![
-                button(icon(Icon::File, ICON_SIZE - 2.0, text_secondary()))
-                    .padding(units(2))
-                    .style(style::ghost)
-                    .on_press_maybe(attach_enabled.then_some(Message::AttachFiles)),
-                button(icon(
-                    Icon::Smile,
-                    ICON_SIZE - 2.0,
-                    if section.emoji_open {
-                        accent()
-                    } else {
-                        text_secondary()
-                    }
-                ))
+        stack,
+        row![
+            button(icon(Icon::File, ICON_SIZE - 2.0, text_secondary()))
                 .padding(units(2))
                 .style(style::ghost)
-                .on_press(Message::EmojiToggle),
-                editor(&section.editor)
-                    .id(DRAFT_INPUT)
-                    .placeholder(placeholder)
-                    .on_action(Message::DraftEdited)
-                    .key_binding(composer_binding)
-                    .padding([units(2), units(3)])
-                    .size(FONT_SIZE)
-                    .max_height(units(40))
-                    .style(style::editor),
-                action,
-            ]
-            .spacing(units(2))
-            .align_y(Alignment::End),
+                .on_press_maybe(attach_enabled.then_some(Message::AttachFiles)),
+            button(icon(
+                Icon::Smile,
+                ICON_SIZE - 2.0,
+                if section.emoji_open {
+                    accent()
+                } else {
+                    text_secondary()
+                }
+            ))
+            .padding(units(2))
+            .style(style::ghost)
+            .on_press(Message::EmojiToggle),
+            editor(&section.editor)
+                .id(DRAFT_INPUT)
+                .placeholder(placeholder)
+                .on_action(Message::DraftEdited)
+                .key_binding(composer_binding)
+                .padding([units(2), units(3)])
+                .size(FONT_SIZE)
+                .max_height(units(40))
+                .style(style::editor),
+            action,
+        ]
+        .spacing(units(2))
+        .align_y(Alignment::End),
     ]
     .spacing(units(1))
     .into()

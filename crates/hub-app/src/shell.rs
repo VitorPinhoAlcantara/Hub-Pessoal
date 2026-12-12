@@ -105,7 +105,9 @@ fn confirmation(request: &ConfirmRequest, pending: usize, remaining: u64) -> Ele
         .spacing(units(2))
         .align_y(Alignment::Center),
         muted(request.detail.as_str()),
-        small(format!("Recusado sozinho em {remaining} s. Esc recusa agora.")),
+        small(format!(
+            "Recusado sozinho em {remaining} s. Esc recusa agora."
+        )),
     ]
     .spacing(units(3));
     if pending > 1 {
@@ -219,12 +221,16 @@ fn search_trigger<'a>() -> Element<'a, Message> {
     .spacing(units(2))
     .align_y(Alignment::Center);
     container(
-        button(container(content).center_y(Length::Fill).width(Length::Fill))
-            .width(320)
-            .height(units(7))
-            .padding([0.0, units(2)])
-            .style(style::field_button)
-            .on_press(Message::SearchToggle),
+        button(
+            container(content)
+                .center_y(Length::Fill)
+                .width(Length::Fill),
+        )
+        .width(320)
+        .height(units(7))
+        .padding([0.0, units(2)])
+        .style(style::field_button)
+        .on_press(Message::SearchToggle),
     )
     .width(Length::Fill)
     .center_x(Length::Fill)

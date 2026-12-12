@@ -12,7 +12,6 @@ use futures::channel::mpsc;
 use futures::{Stream, StreamExt};
 use rusqlite::Connection;
 use tokio::sync::watch;
-use whatsapp_rust::waproto::protobuf::Message as _;
 use whatsapp_rust::download::DownloadLimits;
 use whatsapp_rust::prelude::{
     Bot, BotHandle, Client, Event, EventHandler, EventInterest, EventKind, InboundMessage, Jid,
@@ -25,6 +24,7 @@ use whatsapp_rust::wacore::download::Downloadable;
 use whatsapp_rust::wacore::download::MediaType;
 use whatsapp_rust::wacore::store::DevicePropsOverride;
 use whatsapp_rust::wacore_binary::JidExt;
+use whatsapp_rust::waproto::protobuf::Message as _;
 use whatsapp_rust::{
     EditOptions, PresencePolicy, ProfilePictureLookup, ProfilePictureRequest, ProfilePictureTarget,
     ProfilePictureType, RevokeType, SendError, UploadOptions, schemas, waproto,
@@ -430,8 +430,8 @@ impl BridgeHandle {
     }
 
     pub async fn find_number(&self, number: &str) -> Result<String, String> {
-        let digits = convert::dial_number(number)
-            .ok_or_else(|| "Digite o número com DDD".to_string())?;
+        let digits =
+            convert::dial_number(number).ok_or_else(|| "Digite o número com DDD".to_string())?;
         let client = self.client()?;
         let found = within(CALL_TIMEOUT, "procurar o número", async {
             client

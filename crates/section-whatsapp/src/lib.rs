@@ -24,8 +24,8 @@ use hub_core::whatsapp::{
 };
 use hub_ui_kit::iced::keyboard::{self, key};
 use hub_ui_kit::iced::widget::image::Handle;
-use hub_ui_kit::iced::widget::text_editor::{self, Motion};
 use hub_ui_kit::iced::widget::qr_code;
+use hub_ui_kit::iced::widget::text_editor::{self, Motion};
 use hub_ui_kit::iced::{Element, Event, Point, Subscription, Task, event, mouse};
 use hub_ui_kit::{ContextMenu, Section};
 
